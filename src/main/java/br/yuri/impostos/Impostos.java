@@ -129,7 +129,7 @@ public class Impostos {
             semEmprego(chefe); // conserta chefes criados na versão anterior
             var data = chefe.getPersistentData();
             List<Villager> vila = moradores(chefe);
-            vila.forEach(v -> { Economia.iniciar(v); Economia.recolherColheita(v); });
+            vila.forEach(v -> { Economia.iniciar(v); Economia.recolherColheita(chefe, v); });
             if (hoje <= data.getLong(DIA)) continue;
             data.putLong(DIA, hoje);
             Economia.dia(level, chefe, vila);

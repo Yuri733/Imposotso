@@ -1,6 +1,7 @@
 package br.yuri.impostos;
 
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.npc.Villager;
@@ -12,12 +13,17 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** Menu em forma de baú: os itens são botões. Não precisa de tela própria no cliente. */
 public class MenuChefe extends ChestMenu {
     private final Villager chefe;
 
     private boolean verCarteiras;
+    private boolean verMercado;
     private int pagina;
 
     public MenuChefe(int id, Inventory inventory, Villager chefe) {
@@ -42,18 +48,62 @@ public class MenuChefe extends ChestMenu {
         pagina %= paginas;
         for (int i = 0; i < 24 && pagina * 24 + i < lista.size(); i++) {
             Villager v = lista.get(pagina * 24 + i);
-            ItemStack stack = new ItemStack(Items.EMERALD);
-            stack.set(DataComponents.CUSTOM_NAME, Component.empty().append(v.getDisplayName())
-                    .append(": " + esmeraldas(v.getPersistentData().getInt(Impostos.CARTEIRA)) + " esm. | comida: " + v.getPersistentData().getInt(Economia.COMIDA)
-                    + (v.getPersistentData().getInt(Economia.FOME) > 0 ? " | COM FOME" : "")));
+            CompoundTag d = v.getPersistentData();
+            List<Component> linhas = new ArrayList<>();
+            linhas.add(Component.literal("Carteira: " + esmeraldas(d.getInt(Impostos.CARTEIRA))));
+            linhas.add(Component.literal("Estoque:"));
+            for (int k = 0; k < Economia.ITENS.length; k++) {
+                String item = Economia.ITENS[k];
+                int tem = d.getInt(item);
+                int fez = Economia.ultimo(d, "prod", item);
+                if (tem > 0 || fez > 0) {
+                    linhas.add(Component.literal("  " + Economia.NOMES[k] + ": " + tem
+                            + (fez > 0 ? " (produziu " + fez + ")" : "")));
+                }
+            }
+            String faltou = d.getString(Economia.FALTOU);
+            if (!faltou.isEmpty()) linhas.add(Component.literal("Faltou: " + faltou));
+            int fome = d.getInt(Economia.FOME);
+            if (fome > 0) linhas.add(Component.literal("COM FOME há " + fome + " dia(s)"));
+            Item icone = fome > 0 ? Items.ROTTEN_FLESH : !faltou.isEmpty() ? Items.REDSTONE : Items.EMERALD;
+            ItemStack stack = new ItemStack(icone);
+            stack.set(DataComponents.CUSTOM_NAME, v.getDisplayName().copy());
+            stack.set(DataComponents.LORE, new ItemLore(linhas));
             getContainer().setItem(i, stack);
         }
         if (paginas > 1) botao(25, Items.ARROW, "Próxima página (" + (pagina + 1) + "/" + paginas + ")");
         botao(26, Items.BARRIER, "Voltar");
     }
 
+    private void desenharMercado() {
+        var cofre = chefe.getPersistentData();
+        var vila = Impostos.moradores(chefe);
+        Item[] icones = {Items.BREAD, Items.IRON_INGOT, Items.WHITE_WOOL, Items.LEATHER, Items.IRON_SWORD};
+        for (int k = 0; k < Economia.ITENS.length; k++) {
+            String item = Economia.ITENS[k];
+            int estoque = vila.stream().mapToInt(v -> v.getPersistentData().getInt(item)).sum();
+            int falta = Economia.ultimo(cofre, "falta", item);
+            ItemStack stack = new ItemStack(icones[k]);
+            stack.set(DataComponents.CUSTOM_NAME,
+                    Component.literal(Economia.NOMES[k] + (falta > 0 ? " - EM FALTA" : "")));
+            stack.set(DataComponents.LORE, new ItemLore(List.of(
+                    Component.literal("Estoque na vila: " + estoque),
+                    Component.literal("Produzido: " + Economia.ultimo(cofre, "prod", item)),
+                    Component.literal("Vendido na vila: " + Economia.ultimo(cofre, "venda", item)),
+                    Component.literal("Vendido para fora: " + Economia.ultimo(cofre, "export", item)),
+                    Component.literal("Déficit: " + falta))));
+            getContainer().setItem(11 + k, stack);
+        }
+        botao(4, Items.GOLD_INGOT, "Impostos no último dia: " + esmeraldas(cofre.getInt("ultimo_arrecadado")));
+        botao(26, Items.BARRIER, "Voltar");
+    }
+
     private void desenhar() {
         getContainer().clearContent();
+        if (verMercado) {
+            desenharMercado();
+            return;
+        }
         if (verCarteiras) {
             desenharCarteiras();
             return;
@@ -71,7 +121,8 @@ public class MenuChefe extends ChestMenu {
         botao(21, Items.RED_DYE, "Baixar imposto por venda");
 
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
-        botao(16, Items.BELL, "Ver carteiras (" + Impostos.moradores(chefe).size() + " moradores)");
+        botao(16, Items.BELL, "Ver moradores (" + Impostos.moradores(chefe).size() + ")");
+        botao(23, Items.BOOK, "Resumo do mercado");
     }
 
     @Override
@@ -80,11 +131,14 @@ public class MenuChefe extends ChestMenu {
             var data = chefe.getPersistentData();
             int cabeca = data.getInt(Impostos.TAXA_CABECA);
             int venda = data.getInt(Impostos.TAXA_VENDA);
-            if (verCarteiras) {
+            if (verMercado) {
+                if (slot == 26) verMercado = false;
+            } else if (verCarteiras) {
                 if (slot == 25) pagina++;
                 if (slot == 26) verCarteiras = false;
             } else switch (slot) {
                 case 16 -> verCarteiras = true;
+                case 23 -> verMercado = true;
                 case 1 -> data.putInt(Impostos.TAXA_CABECA, Math.min(10, cabeca + 1));
                 case 19 -> data.putInt(Impostos.TAXA_CABECA, Math.max(0, cabeca - 1));
                 case 3 -> data.putInt(Impostos.TAXA_VENDA, Math.min(100, venda + 5));

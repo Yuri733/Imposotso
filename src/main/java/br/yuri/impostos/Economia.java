@@ -25,6 +25,44 @@ final class Economia {
     // Preços em centésimos de esmeralda
     static final int PRECO_COMIDA = 100, PRECO_MATERIAL = 200, PRECO_BEM = 500;
 
+    // Relatório: "atual" vai acumulando e, no fim do ciclo, vira "ultimo".
+    static final String[] ITENS = {COMIDA, FERRO, LA, COURO, BENS};
+    static final String[] NOMES = {"Comida", "Ferro", "Lã", "Couro", "Produtos"};
+    static final String[] TIPOS = {"prod", "venda", "export", "falta"};
+    static final String FALTOU = "impostos_faltou";
+
+    private static void anotar(CompoundTag d, String tipo, String item, int n) {
+        somar(d, "atual_" + tipo + "_" + item, n);
+    }
+
+    static int ultimo(CompoundTag d, String tipo, String item) {
+        return d.getInt("ultimo_" + tipo + "_" + item);
+    }
+
+    private static void fecharRelatorio(CompoundTag d) {
+        for (String tipo : TIPOS) {
+            for (String item : ITENS) {
+                String chave = tipo + "_" + item;
+                d.putInt("ultimo_" + chave, d.getInt("atual_" + chave));
+                d.putInt("atual_" + chave, 0);
+            }
+        }
+    }
+
+    private static void produzir(Villager chefe, Villager v, String item, int n) {
+        somar(v.getPersistentData(), item, n);
+        anotar(v.getPersistentData(), "prod", item, n);
+        anotar(chefe.getPersistentData(), "prod", item, n);
+    }
+
+    private static void faltou(Villager chefe, Villager v, String item, int n, int preco) {
+        CompoundTag d = v.getPersistentData();
+        anotar(chefe.getPersistentData(), "falta", item, n);
+        String nome = NOMES[java.util.Arrays.asList(ITENS).indexOf(item)];
+        String motivo = d.getInt(Impostos.CARTEIRA) < preco ? "sem dinheiro" : "ninguém vendendo";
+        d.putString(FALTOU, nome + " (" + motivo + ")");
+    }
+
     static void iniciar(Villager v) {
         CompoundTag d = v.getPersistentData();
         if (d.getBoolean(INICIADO)) return;
@@ -34,11 +72,12 @@ final class Economia {
     }
 
     /** Passa a colheita de verdade do fazendeiro para o estoque de comida. */
-    static void recolherColheita(Villager v) {
+    static void recolherColheita(Villager chefe, Villager v) {
         if (v.getVillagerData().getProfession() != VillagerProfession.FARMER) return;
         CompoundTag d = v.getPersistentData();
         if (d.getInt(FOME) > 0) return;
         var inv = v.getInventory();
+        int antes = d.getInt(COMIDA);
         int cenouras = 0, batatas = 0;
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
@@ -59,21 +98,25 @@ final class Economia {
         int paes = d.getInt(TRIGO) / 3;
         somar(d, COMIDA, paes);
         somar(d, TRIGO, -paes * 3);
+        int colhido = d.getInt(COMIDA) - antes;
+        anotar(d, "prod", COMIDA, colhido);
+        anotar(chefe.getPersistentData(), "prod", COMIDA, colhido);
     }
 
     static void dia(ServerLevel level, Villager chefe, List<Villager> vila) {
         vila.forEach(Economia::iniciar);
+        vila.forEach(v -> v.getPersistentData().putString(FALTOU, ""));
 
         // 1. Extrativistas (quem está com fome não trabalha)
         for (Villager v : vila) {
             CompoundTag d = v.getPersistentData();
             if (d.getInt(FOME) > 0) continue;
             var p = v.getVillagerData().getProfession();
-            if (p == VillagerProfession.FISHERMAN) somar(d, COMIDA, 4);
-            else if (p == VillagerProfession.BUTCHER) somar(d, COMIDA, 3);
-            else if (p == VillagerProfession.SHEPHERD) somar(d, LA, 3);
-            else if (p == VillagerProfession.MASON) somar(d, FERRO, 3);
-            else if (p == VillagerProfession.LEATHERWORKER) somar(d, COURO, 3);
+            if (p == VillagerProfession.FISHERMAN) produzir(chefe, v, COMIDA, 4);
+            else if (p == VillagerProfession.BUTCHER) produzir(chefe, v, COMIDA, 3);
+            else if (p == VillagerProfession.SHEPHERD) produzir(chefe, v, LA, 3);
+            else if (p == VillagerProfession.MASON) produzir(chefe, v, FERRO, 3);
+            else if (p == VillagerProfession.LEATHERWORKER) produzir(chefe, v, COURO, 3);
             else if (p == VillagerProfession.NONE || p == VillagerProfession.NITWIT
                     || p == VillagerProfession.CLERIC) somar(d, Impostos.CARTEIRA, 100); // bicos
         }
@@ -96,6 +139,7 @@ final class Economia {
                 d.putInt(FOME, 0);
             } else {
                 somar(d, FOME, 1);
+                faltou(chefe, v, COMIDA, 1, PRECO_COMIDA);
             }
         }
 
@@ -127,7 +171,12 @@ final class Economia {
             int imposto = Math.min(d.getInt(Impostos.CARTEIRA), cofre.getInt(Impostos.TAXA_CABECA) * 100);
             somar(d, Impostos.CARTEIRA, -imposto);
             somar(cofre, Impostos.COFRE, imposto);
+            somar(cofre, "atual_arrecadado", imposto);
         }
+        vila.forEach(v -> fecharRelatorio(v.getPersistentData()));
+        fecharRelatorio(cofre);
+        cofre.putInt("ultimo_arrecadado", cofre.getInt("atual_arrecadado"));
+        cofre.putInt("atual_arrecadado", 0);
         long famintos = vila.stream().filter(v -> v.isAlive() && v.getPersistentData().getInt(FOME) > 0).count();
         if (famintos > 0) avisar(level, chefe, Component.literal(famintos + " villager(s) com fome na vila."));
     }
@@ -136,10 +185,13 @@ final class Economia {
         CompoundTag d = artesao.getPersistentData();
         if (d.getInt(BENS) >= 3) return;                      // estoque cheio
         while (d.getInt(material) < 2) {
-            if (!comprar(chefe, vila, artesao, material, PRECO_MATERIAL)) return;
+            if (!comprar(chefe, vila, artesao, material, PRECO_MATERIAL)) {
+                faltou(chefe, artesao, material, 2 - d.getInt(material), PRECO_MATERIAL);
+                return;
+            }
         }
         somar(d, material, -2);
-        somar(d, BENS, 1);
+        produzir(chefe, artesao, BENS, 1);
     }
 
     /** Compra 1 unidade de outro morador, com imposto sobre a venda. */
@@ -151,6 +203,7 @@ final class Economia {
             if (vendedor == comprador || d.getInt(item) < 1) continue;
             somar(d, item, -1);
             somar(c, item, 1);
+            anotar(chefe.getPersistentData(), "venda", item, 1);
             somar(c, Impostos.CARTEIRA, -preco);
             receber(chefe, d, preco);
             return true;
@@ -163,6 +216,7 @@ final class Economia {
         int n = Math.min(4, d.getInt(item) - reserva);
         if (n <= 0) return;
         somar(d, item, -n);
+        anotar(chefe.getPersistentData(), "export", item, n);
         receber(chefe, d, n * preco);
     }
 
@@ -170,6 +224,7 @@ final class Economia {
         CompoundTag cofre = chefe.getPersistentData();
         int imposto = valor * cofre.getInt(Impostos.TAXA_VENDA) / 100;
         somar(cofre, Impostos.COFRE, imposto);
+        somar(cofre, "atual_arrecadado", imposto);
         somar(vendedor, Impostos.CARTEIRA, valor - imposto);
     }
 
