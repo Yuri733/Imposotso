@@ -3,6 +3,7 @@ package br.yuri.impostos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Inventory;
@@ -123,6 +124,7 @@ public class MenuChefe extends ChestMenu {
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
         botao(16, Items.BELL, "Ver moradores (" + Impostos.moradores(chefe).size() + ")");
         botao(23, Items.BOOK, "Resumo do mercado");
+        botao(8, Items.CLOCK, "Passar um ciclo agora (teste). Ciclos: " + data.getInt(Economia.CICLOS));
     }
 
     @Override
@@ -139,6 +141,14 @@ public class MenuChefe extends ChestMenu {
             } else switch (slot) {
                 case 16 -> verCarteiras = true;
                 case 23 -> verMercado = true;
+                case 8 -> {
+                    var vila = Impostos.moradores(chefe);
+                    vila.forEach(v -> {
+                        Economia.iniciar(v);
+                        Economia.recolherColheita(chefe, v);
+                    });
+                    Economia.dia((ServerLevel) chefe.level(), chefe, vila);
+                }
                 case 1 -> data.putInt(Impostos.TAXA_CABECA, Math.min(10, cabeca + 1));
                 case 19 -> data.putInt(Impostos.TAXA_CABECA, Math.max(0, cabeca - 1));
                 case 3 -> data.putInt(Impostos.TAXA_VENDA, Math.min(100, venda + 5));

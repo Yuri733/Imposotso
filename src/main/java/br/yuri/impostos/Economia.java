@@ -30,6 +30,7 @@ final class Economia {
     static final String[] NOMES = {"Comida", "Ferro", "Lã", "Couro", "Produtos"};
     static final String[] TIPOS = {"prod", "venda", "export", "falta"};
     static final String FALTOU = "impostos_faltou";
+    static final String CICLOS = "impostos_ciclos";
 
     private static void anotar(CompoundTag d, String tipo, String item, int n) {
         somar(d, "atual_" + tipo + "_" + item, n);
@@ -105,6 +106,7 @@ final class Economia {
 
     static void dia(ServerLevel level, Villager chefe, List<Villager> vila) {
         vila.forEach(Economia::iniciar);
+        somar(chefe.getPersistentData(), CICLOS, 1);
         vila.forEach(v -> v.getPersistentData().putString(FALTOU, ""));
 
         // 1. Extrativistas (quem está com fome não trabalha)
