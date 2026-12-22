@@ -24,6 +24,7 @@ import net.minecraft.world.item.component.FireworkExplosion;
 import net.minecraft.world.item.component.Fireworks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
@@ -40,6 +41,8 @@ final class Guerra {
     static final String DESAFIANTE = "impostos_desafiante";  // depois da vitória, o dono
     static final String CHEFE_DO_GOLEM = "impostos_chefe_golem";
     static final String PEDRA = "impostos_pedra";
+    static final String ALVO = "impostos_alvo";              // quem atacou um líder
+    static final String ALVO_ATE = "impostos_alvo_ate";
     static final int QUANTOS = 3;
     static final int MAXIMO = 8;                             // limite ao recrutar
     static final int CUSTO_GOLEM = 2000;                     // 20 esmeraldas, em centésimos
@@ -88,6 +91,7 @@ final class Guerra {
         NeoForge.EVENT_BUS.addListener(Guerra::morte);
         NeoForge.EVENT_BUS.addListener(Guerra::pedrada);
         NeoForge.EVENT_BUS.addListener(Guerra::defender);
+        NeoForge.EVENT_BUS.addListener(Guerra::golpe);
         NeoForge.EVENT_BUS.addListener(Guerra::naoAtacarLider);
     }
 
@@ -135,6 +139,7 @@ final class Guerra {
         }
 
         if (!(event.getEntity() instanceof IronGolem golem)) return;
+        if (golem.tickCount % 10 == 0) perseguir(golem);
         Villager chefe = chefeDe(golem);
         if (chefe == null || !chefe.getPersistentData().getBoolean(LUTA)) return;
         Player alvo = golem.level().getPlayerByUUID(chefe.getPersistentData().getUUID(DESAFIANTE));
@@ -193,22 +198,64 @@ final class Guerra {
         if (p != null) p.displayClientMessage(Component.literal("Chefe: Eu me rendo. A vila é sua."), false);
     }
 
-    /** Se um líder apanhar perto da vila, os golems partem para cima do agressor, mesmo que seja jogador. */
+    /** Se um líder apanhar, os golems da vila dele marcam o agressor, mesmo que seja jogador. */
     private static void defender(LivingIncomingDamageEvent event) {
         if (!(event.getEntity() instanceof Player vitima) || vitima.level().isClientSide()) return;
         if (!(event.getSource().getEntity() instanceof LivingEntity agressor) || agressor == vitima) return;
-        var chefes = vitima.level().getEntitiesOfClass(Villager.class, vitima.getBoundingBox().inflate(Impostos.RAIO),
-                v -> v.getPersistentData().getBoolean(Impostos.CHEFE) && Dono.ehLider(v, vitima.getUUID()));
-        if (chefes.isEmpty() || (agressor instanceof Player && Dono.ehLider(chefes.get(0), agressor.getUUID()))) return;
+        alertar(vitima, agressor);
+    }
 
-        for (IronGolem golem : vitima.level().getEntitiesOfClass(IronGolem.class, vitima.getBoundingBox().inflate(32))) {
+    /** Pega o soco em si, mesmo que o dano seja anulado. */
+    private static void golpe(AttackEntityEvent event) {
+        if (!(event.getTarget() instanceof Player vitima) || vitima.level().isClientSide()) return;
+        alertar(vitima, event.getEntity());
+    }
+
+    private static void alertar(Player vitima, LivingEntity agressor) {
+        int chamados = 0;
+        boolean lider = !vitima.level().getEntitiesOfClass(Villager.class, vitima.getBoundingBox().inflate(Impostos.RAIO),
+                v -> v.getPersistentData().getBoolean(Impostos.CHEFE) && Dono.ehLider(v, vitima.getUUID())).isEmpty();
+        for (IronGolem golem : vitima.level().getEntitiesOfClass(IronGolem.class, vitima.getBoundingBox().inflate(48))) {
             if (golem == agressor) continue;
-            golem.setPlayerCreated(false); // golem "feito por jogador" não pode atacar jogadores
-            golem.setTarget(agressor);
-            if (agressor instanceof Player) {
-                golem.setPersistentAngerTarget(agressor.getUUID());
-                golem.setRemainingPersistentAngerTime(600);
+            // Golem contratado sabe quem é o chefe; golem natural segue o chefe mais perto.
+            Villager chefe = chefeDe(golem);
+            if (chefe == null) {
+                chefe = golem.level().getEntitiesOfClass(Villager.class, golem.getBoundingBox().inflate(Impostos.RAIO),
+                        v -> v.getPersistentData().getBoolean(Impostos.CHEFE)).stream().findFirst().orElse(null);
             }
+            if (chefe == null || !Dono.ehLider(chefe, vitima.getUUID())) continue;
+            if (agressor instanceof Player && Dono.ehLider(chefe, agressor.getUUID())) continue;
+
+            var marca = golem.getPersistentData();
+            if (!marca.hasUUID(ALVO) || !marca.getUUID(ALVO).equals(agressor.getUUID())) chamados++;
+            golem.getPersistentData().putUUID(ALVO, agressor.getUUID());
+            golem.getPersistentData().putLong(ALVO_ATE, golem.level().getGameTime() + 600); // 30 segundos
+            golem.setPlayerCreated(false); // golem "feito por jogador" não pode atacar jogadores
+            perseguir(golem);
+        }
+        if (chamados > 0) {
+            vitima.displayClientMessage(Component.literal(chamados + " golem(s) vindo te defender!"), true);
+        } else if (lider && agressor instanceof Player
+                && vitima.level().getEntitiesOfClass(IronGolem.class, vitima.getBoundingBox().inflate(48)).isEmpty()) {
+            vitima.displayClientMessage(Component.literal("Nenhum golem por perto para te defender."), true);
+        }
+    }
+
+    /** Mantém o golem em cima do agressor até ele morrer ou o tempo acabar. */
+    private static void perseguir(IronGolem golem) {
+        var d = golem.getPersistentData();
+        if (!d.hasUUID(ALVO) || !(golem.level() instanceof ServerLevel level)) return;
+        if (level.getGameTime() > d.getLong(ALVO_ATE)
+                || !(level.getEntity(d.getUUID(ALVO)) instanceof LivingEntity alvo) || !alvo.isAlive()) {
+            d.remove(ALVO);
+            golem.setTarget(null);
+            golem.stopBeingAngry();
+            return;
+        }
+        golem.setTarget(alvo);
+        if (alvo instanceof Player) {
+            golem.setPersistentAngerTarget(alvo.getUUID());
+            golem.setRemainingPersistentAngerTime(200);
         }
     }
 
