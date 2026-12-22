@@ -151,7 +151,8 @@ public class MenuChefe extends ChestMenu {
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
         botao(16, Items.BELL, "Ver moradores (" + Impostos.moradores(chefe).size() + ")");
         botao(23, Items.BOOK, "Resumo do mercado");
-        botao(5, Items.IRON_BLOCK, "Recrutar golem (" + Guerra.CUSTO_GOLEM / 100 + " esmeraldas do cofre) - "
+        botao(7, Items.CHEST, "Depositar no cofre: clique = 10, shift+clique = todas. Você tem " + noInventario(quem));
+        botao(5, Items.IRON_BLOCK, "Recrutar golem (" + Guerra.CUSTO_GOLEM / 100 + " esmeraldas, cofre + inventário) - "
                 + data.getInt(Guerra.GUARDAS) + "/" + Guerra.MAXIMO);
         if (Dono.ehDono(chefe, quem.getUUID())) botao(25, Items.NAME_TAG, "Colíderes");
         botao(8, Items.CLOCK, "Passar um ciclo agora (teste). Ciclos: " + data.getInt(Economia.CICLOS));
@@ -159,6 +160,11 @@ public class MenuChefe extends ChestMenu {
 
     @Override
     public void clicked(int slot, int button, ClickType type, Player player) {
+        if (type == ClickType.QUICK_MOVE && slot == 7 && !verCarteiras && !verMercado && !verColideres
+                && !player.level().isClientSide()) {
+            depositar(player, Integer.MAX_VALUE);
+            desenhar();
+        }
         if (type == ClickType.PICKUP && !player.level().isClientSide()) {
             var data = chefe.getPersistentData();
             int cabeca = data.getInt(Impostos.TAXA_CABECA);
@@ -175,6 +181,7 @@ public class MenuChefe extends ChestMenu {
                 case 16 -> verCarteiras = true;
                 case 23 -> verMercado = true;
                 case 5 -> recrutar(player);
+                case 7 -> depositar(player, 10);
                 case 25 -> verColideres = Dono.ehDono(chefe, player.getUUID());
                 case 8 -> {
                     var vila = Impostos.moradores(chefe);
@@ -202,14 +209,44 @@ public class MenuChefe extends ChestMenu {
         String aviso;
         if (data.getInt(Guerra.GUARDAS) >= Guerra.MAXIMO) {
             aviso = "A guarda já está cheia.";
-        } else if (data.getInt(Impostos.COFRE) < Guerra.CUSTO_GOLEM) {
-            aviso = "O cofre não tem " + Guerra.CUSTO_GOLEM / 100 + " esmeraldas.";
+        } else if (data.getInt(Impostos.COFRE) / 100 + noInventario(player) < Guerra.CUSTO_GOLEM / 100) {
+            aviso = "Faltam esmeraldas: são " + Guerra.CUSTO_GOLEM / 100 + " somando cofre e inventário.";
         } else {
-            data.putInt(Impostos.COFRE, data.getInt(Impostos.COFRE) - Guerra.CUSTO_GOLEM);
+            int doCofre = Math.min(data.getInt(Impostos.COFRE) / 100, Guerra.CUSTO_GOLEM / 100);
+            data.putInt(Impostos.COFRE, data.getInt(Impostos.COFRE) - doCofre * 100);
+            tirar(player, Guerra.CUSTO_GOLEM / 100 - doCofre);
             Guerra.criarGolem(chefe, true);
             aviso = "Golem recrutado!";
         }
         player.displayClientMessage(Component.literal(aviso), false);
+    }
+
+    private static int noInventario(Player player) {
+        return player.getInventory().countItem(Items.EMERALD);
+    }
+
+    private static void tirar(Player player, int quantas) {
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize() && quantas > 0; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (!stack.is(Items.EMERALD)) continue;
+            int n = Math.min(quantas, stack.getCount());
+            stack.shrink(n);
+            quantas -= n;
+        }
+        inv.setChanged();
+    }
+
+    private void depositar(Player player, int maximo) {
+        int n = Math.min(maximo, noInventario(player));
+        if (n <= 0) {
+            player.displayClientMessage(Component.literal("Você não tem esmeraldas no inventário."), false);
+            return;
+        }
+        tirar(player, n);
+        var data = chefe.getPersistentData();
+        data.putInt(Impostos.COFRE, data.getInt(Impostos.COFRE) + n * 100);
+        player.displayClientMessage(Component.literal(n + " esmeralda(s) depositada(s) no cofre."), false);
     }
 
     private void coletar(Player player) {
