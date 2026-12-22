@@ -25,6 +25,7 @@ import net.minecraft.world.item.component.Fireworks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
@@ -86,12 +87,13 @@ final class Guerra {
         NeoForge.EVENT_BUS.addListener(Guerra::morte);
         NeoForge.EVENT_BUS.addListener(Guerra::pedrada);
         NeoForge.EVENT_BUS.addListener(Guerra::defender);
+        NeoForge.EVENT_BUS.addListener(Guerra::naoAtacarLider);
     }
 
     static void comecar(Villager chefe, Player player) {
         var d = chefe.getPersistentData();
         d.putBoolean(LUTA, true);
-        d.putUUID(DESAFIANTE, player.getUUID());
+        Dono.assumir(chefe, player);
         d.putInt(GUARDAS, 0);
         chefe.setInvulnerable(true);
         for (int i = 0; i < QUANTOS; i++) criarGolem(chefe, false);
@@ -148,7 +150,7 @@ final class Guerra {
         // Alcance de até 4 blocos de altura.
         if (altura > 1.5 && altura <= 4 && plano < 2.5) {
             if (golem.tickCount % 20 == 0) golem.doHurtTarget(alvo);
-        } else if ((altura > 4 || plano > 8) && golem.tickCount % 60 == 0 && golem.hasLineOfSight(alvo)) {
+        } else if ((altura > 4 || plano > 4) && golem.tickCount % 40 == 0 && golem.hasLineOfSight(alvo)) {
             Snowball pedra = new Snowball(golem.level(), golem);
             pedra.setItem(new ItemStack(Items.COBBLESTONE));
             pedra.getPersistentData().putBoolean(PEDRA, true);
@@ -182,21 +184,45 @@ final class Guerra {
         chefe.setInvulnerable(false);
         Impostos.render(chefe);
         fogos(chefe);
-        if (p instanceof ServerPlayer jogador) pararMusica(chefe, jogador);
+        Dono.nomear(chefe);
+        if (p instanceof ServerPlayer jogador) {
+            pararMusica(chefe, jogador);
+            premiar(jogador);
+        }
         if (p != null) p.displayClientMessage(Component.literal("Chefe: Eu me rendo. A vila é sua."), false);
     }
 
-    /** Se o dono apanhar perto da vila, os golems dele partem para cima do agressor. */
+    /** Se um líder apanhar perto da vila, os golems partem para cima do agressor, mesmo que seja jogador. */
     private static void defender(LivingIncomingDamageEvent event) {
-        if (!(event.getEntity() instanceof Player dono) || dono.level().isClientSide()) return;
-        if (!(event.getSource().getEntity() instanceof LivingEntity agressor) || agressor == dono) return;
-        for (IronGolem golem : dono.level().getEntitiesOfClass(IronGolem.class, dono.getBoundingBox().inflate(32))) {
-            Villager chefe = chefeDe(golem);
-            if (golem == agressor || chefe == null) continue;
-            var d = chefe.getPersistentData();
-            if (d.getBoolean(Impostos.CHEFE) && d.hasUUID(DESAFIANTE) && d.getUUID(DESAFIANTE).equals(dono.getUUID())) {
-                golem.setTarget(agressor);
+        if (!(event.getEntity() instanceof Player vitima) || vitima.level().isClientSide()) return;
+        if (!(event.getSource().getEntity() instanceof LivingEntity agressor) || agressor == vitima) return;
+        var chefes = vitima.level().getEntitiesOfClass(Villager.class, vitima.getBoundingBox().inflate(Impostos.RAIO),
+                v -> v.getPersistentData().getBoolean(Impostos.CHEFE) && Dono.ehLider(v, vitima.getUUID()));
+        if (chefes.isEmpty() || (agressor instanceof Player && Dono.ehLider(chefes.get(0), agressor.getUUID()))) return;
+
+        for (IronGolem golem : vitima.level().getEntitiesOfClass(IronGolem.class, vitima.getBoundingBox().inflate(32))) {
+            if (golem == agressor) continue;
+            golem.setPlayerCreated(false); // golem "feito por jogador" não pode atacar jogadores
+            golem.setTarget(agressor);
+            if (agressor instanceof Player) {
+                golem.setPersistentAngerTarget(agressor.getUUID());
+                golem.setRemainingPersistentAngerTime(600);
             }
         }
+    }
+
+    /** Golem de vila conquistada nunca se volta contra o dono nem contra os colíderes. */
+    private static void naoAtacarLider(LivingChangeTargetEvent event) {
+        if (!(event.getEntity() instanceof IronGolem golem) || golem.level().isClientSide()) return;
+        if (!(event.getNewAboutToBeSetTarget() instanceof Player alvo)) return;
+        var chefes = golem.level().getEntitiesOfClass(Villager.class, golem.getBoundingBox().inflate(Impostos.RAIO),
+                v -> v.getPersistentData().getBoolean(Impostos.CHEFE) && Dono.ehLider(v, alvo.getUUID()));
+        if (!chefes.isEmpty()) event.setCanceled(true);
+    }
+
+    private static void premiar(ServerPlayer jogador) {
+        var conquista = jogador.server.getAdvancements()
+                .get(ResourceLocation.fromNamespaceAndPath("impostos", "vitoria"));
+        if (conquista != null) jogador.getAdvancements().award(conquista, "venceu");
     }
 }

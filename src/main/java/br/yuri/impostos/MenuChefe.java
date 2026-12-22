@@ -4,6 +4,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Inventory;
@@ -15,6 +16,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,11 +27,15 @@ public class MenuChefe extends ChestMenu {
 
     private boolean verCarteiras;
     private boolean verMercado;
+    private boolean verColideres;
+    private List<ServerPlayer> listados = List.of();
+    private final Player quem;
     private int pagina;
 
     public MenuChefe(int id, Inventory inventory, Villager chefe) {
         super(MenuType.GENERIC_9x3, id, inventory, new SimpleContainer(27), 3);
         this.chefe = chefe;
+        this.quem = inventory.player;
         desenhar();
     }
 
@@ -99,8 +105,29 @@ public class MenuChefe extends ChestMenu {
         botao(26, Items.BARRIER, "Voltar");
     }
 
+    private void desenharColideres() {
+        listados = ((ServerLevel) chefe.level()).getServer().getPlayerList().getPlayers().stream()
+                .filter(p -> !Dono.ehDono(chefe, p.getUUID())).limit(25).toList();
+        for (int i = 0; i < listados.size(); i++) {
+            ServerPlayer p = listados.get(i);
+            boolean colider = Dono.ehLider(chefe, p.getUUID());
+            ItemStack cabeca = new ItemStack(Items.PLAYER_HEAD);
+            cabeca.set(DataComponents.PROFILE, new ResolvableProfile(p.getGameProfile()));
+            cabeca.set(DataComponents.CUSTOM_NAME, Component.literal(p.getGameProfile().getName()));
+            cabeca.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(
+                    colider ? "Colíder. Clique para remover." : "Clique para tornar colíder."))));
+            getContainer().setItem(i, cabeca);
+        }
+        if (listados.isEmpty()) botao(13, Items.PAPER, "Nenhum outro jogador online");
+        botao(26, Items.BARRIER, "Voltar");
+    }
+
     private void desenhar() {
         getContainer().clearContent();
+        if (verColideres) {
+            desenharColideres();
+            return;
+        }
         if (verMercado) {
             desenharMercado();
             return;
@@ -124,6 +151,7 @@ public class MenuChefe extends ChestMenu {
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
         botao(16, Items.BELL, "Ver moradores (" + Impostos.moradores(chefe).size() + ")");
         botao(23, Items.BOOK, "Resumo do mercado");
+        if (Dono.ehDono(chefe, quem.getUUID())) botao(25, Items.NAME_TAG, "Colíderes");
         botao(8, Items.CLOCK, "Passar um ciclo agora (teste). Ciclos: " + data.getInt(Economia.CICLOS));
     }
 
@@ -133,7 +161,10 @@ public class MenuChefe extends ChestMenu {
             var data = chefe.getPersistentData();
             int cabeca = data.getInt(Impostos.TAXA_CABECA);
             int venda = data.getInt(Impostos.TAXA_VENDA);
-            if (verMercado) {
+            if (verColideres) {
+                if (slot == 26) verColideres = false;
+                else if (slot >= 0 && slot < listados.size()) Dono.alternarColider(chefe, listados.get(slot));
+            } else if (verMercado) {
                 if (slot == 26) verMercado = false;
             } else if (verCarteiras) {
                 if (slot == 25) pagina++;
@@ -141,6 +172,7 @@ public class MenuChefe extends ChestMenu {
             } else switch (slot) {
                 case 16 -> verCarteiras = true;
                 case 23 -> verMercado = true;
+                case 25 -> verColideres = Dono.ehDono(chefe, player.getUUID());
                 case 8 -> {
                     var vila = Impostos.moradores(chefe);
                     vila.forEach(v -> {

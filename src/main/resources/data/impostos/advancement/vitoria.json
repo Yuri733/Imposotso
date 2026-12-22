@@ -1,0 +1,13 @@
+{
+  "display": {
+    "icon": { "id": "minecraft:emerald_block", "count": 1 },
+    "title": "A Beijador de Home",
+    "description": "Consegui né, parabéns. LARP OU MORTE",
+    "frame": "challenge",
+    "background": "minecraft:textures/gui/advancements/backgrounds/adventure.png",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": { "venceu": { "trigger": "minecraft:impossible" } }
+}

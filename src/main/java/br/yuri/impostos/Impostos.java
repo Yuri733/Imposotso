@@ -103,6 +103,12 @@ public class Impostos {
             player.getMainHandItem().shrink(1);
             return;
         }
+        if (!villager.getPersistentData().hasUUID(Guerra.DESAFIANTE)) Dono.assumir(villager, player);
+        if (!Dono.ehLider(villager, player.getUUID())) {
+            player.displayClientMessage(Component.literal(
+                    "Essa vila é de " + villager.getPersistentData().getString(Dono.NOME) + "."), true);
+            return;
+        }
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new MenuChefe(id, inventory, villager),
                 Component.literal("Chefe da Vila")));
