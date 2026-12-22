@@ -151,6 +151,8 @@ public class MenuChefe extends ChestMenu {
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
         botao(16, Items.BELL, "Ver moradores (" + Impostos.moradores(chefe).size() + ")");
         botao(23, Items.BOOK, "Resumo do mercado");
+        botao(5, Items.IRON_BLOCK, "Recrutar golem (" + Guerra.CUSTO_GOLEM / 100 + " esmeraldas do cofre) - "
+                + data.getInt(Guerra.GUARDAS) + "/" + Guerra.MAXIMO);
         if (Dono.ehDono(chefe, quem.getUUID())) botao(25, Items.NAME_TAG, "Colíderes");
         botao(8, Items.CLOCK, "Passar um ciclo agora (teste). Ciclos: " + data.getInt(Economia.CICLOS));
     }
@@ -172,6 +174,7 @@ public class MenuChefe extends ChestMenu {
             } else switch (slot) {
                 case 16 -> verCarteiras = true;
                 case 23 -> verMercado = true;
+                case 5 -> recrutar(player);
                 case 25 -> verColideres = Dono.ehDono(chefe, player.getUUID());
                 case 8 -> {
                     var vila = Impostos.moradores(chefe);
@@ -192,6 +195,21 @@ public class MenuChefe extends ChestMenu {
         }
         // Nunca chama o super: assim ninguém tira os botões do menu.
         broadcastFullState();
+    }
+
+    private void recrutar(Player player) {
+        var data = chefe.getPersistentData();
+        String aviso;
+        if (data.getInt(Guerra.GUARDAS) >= Guerra.MAXIMO) {
+            aviso = "A guarda já está cheia.";
+        } else if (data.getInt(Impostos.COFRE) < Guerra.CUSTO_GOLEM) {
+            aviso = "O cofre não tem " + Guerra.CUSTO_GOLEM / 100 + " esmeraldas.";
+        } else {
+            data.putInt(Impostos.COFRE, data.getInt(Impostos.COFRE) - Guerra.CUSTO_GOLEM);
+            Guerra.criarGolem(chefe, true);
+            aviso = "Golem recrutado!";
+        }
+        player.displayClientMessage(Component.literal(aviso), false);
     }
 
     private void coletar(Player player) {

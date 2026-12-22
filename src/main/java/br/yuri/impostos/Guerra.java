@@ -41,6 +41,7 @@ final class Guerra {
     static final String CHEFE_DO_GOLEM = "impostos_chefe_golem";
     static final String PEDRA = "impostos_pedra";
     static final int QUANTOS = 3;
+    static final int MAXIMO = 8;                             // limite ao recrutar
     static final int CUSTO_GOLEM = 2000;                     // 20 esmeraldas, em centésimos
 
     static final String MUSICA_ATE = "impostos_musica_ate";
