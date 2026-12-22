@@ -17,6 +17,9 @@ import net.minecraft.world.item.Items;
 public class MenuChefe extends ChestMenu {
     private final Villager chefe;
 
+    private boolean verCarteiras;
+    private int pagina;
+
     public MenuChefe(int id, Inventory inventory, Villager chefe) {
         super(MenuType.GENERIC_9x3, id, inventory, new SimpleContainer(27), 3);
         this.chefe = chefe;
@@ -29,7 +32,31 @@ public class MenuChefe extends ChestMenu {
         getContainer().setItem(slot, stack);
     }
 
+    private static String esmeraldas(int centesimos) {
+        return String.format("%d,%02d", centesimos / 100, centesimos % 100);
+    }
+
+    private void desenharCarteiras() {
+        var lista = Impostos.moradores(chefe);
+        int paginas = Math.max(1, (lista.size() + 23) / 24);
+        pagina %= paginas;
+        for (int i = 0; i < 24 && pagina * 24 + i < lista.size(); i++) {
+            Villager v = lista.get(pagina * 24 + i);
+            ItemStack stack = new ItemStack(Items.EMERALD);
+            stack.set(DataComponents.CUSTOM_NAME, Component.empty().append(v.getDisplayName())
+                    .append(": " + esmeraldas(v.getPersistentData().getInt(Impostos.CARTEIRA)) + " esmeralda(s)"));
+            getContainer().setItem(i, stack);
+        }
+        if (paginas > 1) botao(25, Items.ARROW, "Próxima página (" + (pagina + 1) + "/" + paginas + ")");
+        botao(26, Items.BARRIER, "Voltar");
+    }
+
     private void desenhar() {
+        getContainer().clearContent();
+        if (verCarteiras) {
+            desenharCarteiras();
+            return;
+        }
         var data = chefe.getPersistentData();
         int cabeca = data.getInt(Impostos.TAXA_CABECA);
         int venda = data.getInt(Impostos.TAXA_VENDA);
@@ -43,7 +70,7 @@ public class MenuChefe extends ChestMenu {
         botao(21, Items.RED_DYE, "Baixar imposto por venda");
 
         botao(14, Items.EMERALD, "Coletar cofre: " + data.getInt(Impostos.COFRE) / 100 + " esmeralda(s)");
-        botao(16, Items.BELL, "Moradores por perto: " + Impostos.moradores(chefe).size());
+        botao(16, Items.BELL, "Ver carteiras (" + Impostos.moradores(chefe).size() + " moradores)");
     }
 
     @Override
@@ -52,7 +79,11 @@ public class MenuChefe extends ChestMenu {
             var data = chefe.getPersistentData();
             int cabeca = data.getInt(Impostos.TAXA_CABECA);
             int venda = data.getInt(Impostos.TAXA_VENDA);
-            switch (slot) {
+            if (verCarteiras) {
+                if (slot == 25) pagina++;
+                if (slot == 26) verCarteiras = false;
+            } else switch (slot) {
+                case 16 -> verCarteiras = true;
                 case 1 -> data.putInt(Impostos.TAXA_CABECA, Math.min(10, cabeca + 1));
                 case 19 -> data.putInt(Impostos.TAXA_CABECA, Math.max(0, cabeca - 1));
                 case 3 -> data.putInt(Impostos.TAXA_VENDA, Math.min(100, venda + 5));

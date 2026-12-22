@@ -6,6 +6,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.Items;
@@ -39,7 +40,16 @@ public class Impostos {
 
     static List<Villager> moradores(Villager chefe) {
         return chefe.level().getEntitiesOfClass(Villager.class, chefe.getBoundingBox().inflate(RAIO),
-                v -> v.isAlive() && !v.getPersistentData().getBoolean(CHEFE));
+                v -> v.isAlive() && !v.isBaby() && !v.getPersistentData().getBoolean(CHEFE));
+    }
+
+    // Nitwit nunca procura bloco de trabalho; se o chefe já tinha um, ele é liberado.
+    private static void semEmprego(Villager chefe) {
+        if (chefe.getVillagerData().getProfession() == VillagerProfession.NITWIT) return;
+        chefe.releasePoi(MemoryModuleType.JOB_SITE);
+        chefe.releasePoi(MemoryModuleType.POTENTIAL_JOB_SITE);
+        chefe.setVillagerData(chefe.getVillagerData().setProfession(VillagerProfession.NITWIT));
+        chefe.refreshBrain((ServerLevel) chefe.level());
     }
 
     private void interagir(PlayerInteractEvent.EntityInteract event) {
@@ -67,6 +77,7 @@ public class Impostos {
             data.putLong(DIA, villager.level().getDayTime() / 24000L);
             villager.setCustomName(Component.literal("Chefe da Vila"));
             villager.setPersistenceRequired();
+            semEmprego(villager);
             player.getMainHandItem().shrink(1);
             return;
         }
@@ -108,11 +119,11 @@ public class Impostos {
             if (e instanceof Villager v && v.getPersistentData().getBoolean(CHEFE)) chefes.add(v);
         }
         for (Villager chefe : chefes) {
+            semEmprego(chefe); // conserta chefes criados na versão anterior
             var data = chefe.getPersistentData();
             if (hoje <= data.getLong(DIA)) continue;
             data.putLong(DIA, hoje);
             for (Villager v : moradores(chefe)) {
-                if (v.isBaby()) continue;
                 var profissao = v.getVillagerData().getProfession();
                 int carteira = v.getPersistentData().getInt(CARTEIRA);
                 if (profissao != VillagerProfession.NONE && profissao != VillagerProfession.NITWIT) {
