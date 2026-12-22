@@ -1,6 +1,8 @@
 package br.yuri.impostos;
 
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
@@ -14,9 +16,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.entity.projectile.Snowball;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.FireworkExplosion;
+import net.minecraft.world.item.component.Fireworks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
@@ -24,6 +29,8 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.minecraft.world.phys.EntityHitResult;
+
+import java.util.List;
 
 /** A luta contra o chefe e os golems que ele comanda. */
 final class Guerra {
@@ -58,6 +65,20 @@ final class Guerra {
     private static void pararMusica(Villager chefe, ServerPlayer p) {
         p.connection.send(new ClientboundStopSoundPacket(PIGSTEP, SoundSource.RECORDS));
         chefe.getPersistentData().putLong(MUSICA_ATE, 0);
+    }
+
+    /** Foguetes em volta do chefe, sempre ao ar livre para não explodir na cara de ninguém. */
+    private static void fogos(Villager chefe) {
+        var level = chefe.level();
+        for (int i = 0; i < 8; i++) {
+            var pos = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING,
+                    chefe.blockPosition().offset(level.getRandom().nextInt(13) - 6, 0, level.getRandom().nextInt(13) - 6));
+            var forma = i % 2 == 0 ? FireworkExplosion.Shape.LARGE_BALL : FireworkExplosion.Shape.STAR;
+            var explosao = new FireworkExplosion(forma, IntList.of(0x17DD62, 0xFFD700), IntList.of(0xFFFFFF), true, true);
+            ItemStack foguete = new ItemStack(Items.FIREWORK_ROCKET);
+            foguete.set(DataComponents.FIREWORKS, new Fireworks(1 + i % 3, List.of(explosao)));
+            level.addFreshEntity(new FireworkRocketEntity(level, pos.getX() + 0.5, pos.getY() + 1, pos.getZ() + 0.5, foguete));
+        }
     }
 
     static void registrar() {
@@ -160,6 +181,7 @@ final class Guerra {
         d.putBoolean(LUTA, false);
         chefe.setInvulnerable(false);
         Impostos.render(chefe);
+        fogos(chefe);
         if (p instanceof ServerPlayer jogador) pararMusica(chefe, jogador);
         if (p != null) p.displayClientMessage(Component.literal("Chefe: Eu me rendo. A vila é sua."), false);
     }
