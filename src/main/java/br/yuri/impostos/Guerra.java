@@ -1,6 +1,13 @@
 package br.yuri.impostos;
 
+import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -27,6 +34,31 @@ final class Guerra {
     static final String PEDRA = "impostos_pedra";
     static final int QUANTOS = 3;
     static final int CUSTO_GOLEM = 2000;                     // 20 esmeraldas, em centésimos
+
+    static final String MUSICA_ATE = "impostos_musica_ate";
+    static final ResourceLocation PIGSTEP = ResourceLocation.withDefaultNamespace("music_disc.pigstep");
+    static final int DURACAO_PIGSTEP = 149 * 20;             // em ticks
+
+    /** Toca Pigstep presa ao jogador e repete enquanto a luta durar. */
+    private static void musica(Villager chefe) {
+        var d = chefe.getPersistentData();
+        if (!(chefe.level().getPlayerByUUID(d.getUUID(DESAFIANTE)) instanceof ServerPlayer p)) return;
+        long agora = chefe.level().getGameTime();
+        if (!p.isAlive() || p.distanceTo(chefe) > 48) {
+            if (d.getLong(MUSICA_ATE) > 0) pararMusica(chefe, p);
+        } else if (agora >= d.getLong(MUSICA_ATE)) {
+            p.connection.send(new ClientboundStopSoundPacket(null, SoundSource.MUSIC)); // cala a música ambiente
+            p.connection.send(new ClientboundSoundEntityPacket(
+                    Holder.direct(SoundEvent.createVariableRangeEvent(PIGSTEP)),
+                    SoundSource.RECORDS, p, 1.0F, 1.0F, chefe.level().getRandom().nextLong()));
+            d.putLong(MUSICA_ATE, agora + DURACAO_PIGSTEP);
+        }
+    }
+
+    private static void pararMusica(Villager chefe, ServerPlayer p) {
+        p.connection.send(new ClientboundStopSoundPacket(PIGSTEP, SoundSource.RECORDS));
+        chefe.getPersistentData().putLong(MUSICA_ATE, 0);
+    }
 
     static void registrar() {
         NeoForge.EVENT_BUS.addListener(Guerra::tick);
@@ -74,6 +106,7 @@ final class Guerra {
             if (!d.getBoolean(Impostos.CHEFE) && !d.getBoolean(LUTA)) return;
             boolean perto = v.level().getNearestPlayer(v, 5) != null;
             v.setNoAi(perto && (v.isNoAi() || v.onGround()));
+            if (d.getBoolean(LUTA)) musica(v);
             return;
         }
 
@@ -127,6 +160,7 @@ final class Guerra {
         d.putBoolean(LUTA, false);
         chefe.setInvulnerable(false);
         Impostos.render(chefe);
+        if (p instanceof ServerPlayer jogador) pararMusica(chefe, jogador);
         if (p != null) p.displayClientMessage(Component.literal("Chefe: Eu me rendo. A vila é sua."), false);
     }
 
