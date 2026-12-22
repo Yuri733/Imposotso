@@ -35,6 +35,7 @@ public class Impostos {
         NeoForge.EVENT_BUS.addListener(this::interagir);
         NeoForge.EVENT_BUS.addListener(this::negociar);
         NeoForge.EVENT_BUS.addListener(this::passarDia);
+        Guerra.registrar();
     }
 
     static List<Villager> moradores(Villager chefe) {
@@ -51,12 +52,29 @@ public class Impostos {
         chefe.refreshBrain((ServerLevel) chefe.level());
     }
 
+    /** O chefe se rende e passa a governar para o jogador. */
+    static void render(Villager chefe) {
+        var data = chefe.getPersistentData();
+        data.putBoolean(CHEFE, true);
+        data.putInt(TAXA_CABECA, 1);
+        data.putInt(TAXA_VENDA, 10);
+        data.putLong(DIA, chefe.level().getDayTime() / 24000L);
+    }
+
     private void interagir(PlayerInteractEvent.EntityInteract event) {
         if (!(event.getTarget() instanceof Villager villager) || event.getHand() != InteractionHand.MAIN_HAND) return;
         var player = event.getEntity();
         boolean chefe = villager.getPersistentData().getBoolean(CHEFE);
-        // Provisório: agachado + bloco de esmeralda nomeia o chefe (depois vira a luta).
+        // Agachado + bloco de esmeralda desafia o villager a ser o chefe.
         boolean nomear = !chefe && player.isShiftKeyDown() && player.getMainHandItem().is(Items.EMERALD_BLOCK);
+        boolean lutando = villager.getPersistentData().getBoolean(Guerra.LUTA);
+        if (lutando) nomear = false;
+        if (!event.getLevel().isClientSide() && lutando) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            player.displayClientMessage(Component.literal("Chefe: Primeiro derrote meus golems!"), true);
+            return;
+        }
         if (!chefe && !nomear) {
             // Quem está com fome não trabalha (o servidor é quem sabe disso).
             if (!event.getLevel().isClientSide() && villager.getPersistentData().getInt(Economia.FOME) > 0) {
@@ -73,18 +91,15 @@ public class Impostos {
 
         if (nomear) {
             if (!villager.level().getEntitiesOfClass(Villager.class, villager.getBoundingBox().inflate(RAIO),
-                    v -> v.getPersistentData().getBoolean(CHEFE)).isEmpty()) {
+                    v -> v.getPersistentData().getBoolean(CHEFE)
+                            || v.getPersistentData().getBoolean(Guerra.LUTA)).isEmpty()) {
                 player.sendSystemMessage(Component.literal("Essa vila já tem um chefe."));
                 return;
             }
-            var data = villager.getPersistentData();
-            data.putBoolean(CHEFE, true);
-            data.putInt(TAXA_CABECA, 1);
-            data.putInt(TAXA_VENDA, 10);
-            data.putLong(DIA, villager.level().getDayTime() / 24000L);
             villager.setCustomName(Component.literal("Chefe da Vila"));
             villager.setPersistenceRequired();
             semEmprego(villager);
+            Guerra.comecar(villager, player);
             player.getMainHandItem().shrink(1);
             return;
         }

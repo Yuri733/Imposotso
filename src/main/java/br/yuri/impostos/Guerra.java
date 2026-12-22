@@ -1,0 +1,146 @@
+package br.yuri.impostos;
+
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Snowball;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
+import net.minecraft.world.phys.EntityHitResult;
+
+/** A luta contra o chefe e os golems que ele comanda. */
+final class Guerra {
+    static final String LUTA = "impostos_luta";
+    static final String GUARDAS = "impostos_guardas";        // golems vivos
+    static final String DESAFIANTE = "impostos_desafiante";  // depois da vitória, o dono
+    static final String CHEFE_DO_GOLEM = "impostos_chefe_golem";
+    static final String PEDRA = "impostos_pedra";
+    static final int QUANTOS = 3;
+    static final int CUSTO_GOLEM = 2000;                     // 20 esmeraldas, em centésimos
+
+    static void registrar() {
+        NeoForge.EVENT_BUS.addListener(Guerra::tick);
+        NeoForge.EVENT_BUS.addListener(Guerra::morte);
+        NeoForge.EVENT_BUS.addListener(Guerra::pedrada);
+        NeoForge.EVENT_BUS.addListener(Guerra::defender);
+    }
+
+    static void comecar(Villager chefe, Player player) {
+        var d = chefe.getPersistentData();
+        d.putBoolean(LUTA, true);
+        d.putUUID(DESAFIANTE, player.getUUID());
+        d.putInt(GUARDAS, 0);
+        chefe.setInvulnerable(true);
+        for (int i = 0; i < QUANTOS; i++) criarGolem(chefe, false);
+        player.displayClientMessage(Component.literal("Chefe: Quer mandar aqui? Passe pelos meus golems!"), false);
+    }
+
+    static void criarGolem(Villager chefe, boolean aliado) {
+        var level = (ServerLevel) chefe.level();
+        IronGolem golem = EntityType.IRON_GOLEM.create(level);
+        if (golem == null) return;
+        int n = chefe.getPersistentData().getInt(GUARDAS);
+        var pos = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                chefe.blockPosition().offset(n % 2 == 0 ? 3 : -3, 0, n % 3 == 0 ? 3 : -3));
+        golem.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+        golem.getPersistentData().putUUID(CHEFE_DO_GOLEM, chefe.getUUID());
+        golem.setPlayerCreated(aliado);
+        golem.setPersistenceRequired();
+        level.addFreshEntity(golem);
+        chefe.getPersistentData().putInt(GUARDAS, n + 1);
+    }
+
+    private static Villager chefeDe(IronGolem golem) {
+        if (!(golem.level() instanceof ServerLevel level) || !golem.getPersistentData().hasUUID(CHEFE_DO_GOLEM)) return null;
+        return level.getEntity(golem.getPersistentData().getUUID(CHEFE_DO_GOLEM)) instanceof Villager v ? v : null;
+    }
+
+    private static void tick(EntityTickEvent.Post event) {
+        if (event.getEntity().level().isClientSide()) return;
+
+        // O chefe fica parado enquanto há um jogador por perto.
+        if (event.getEntity() instanceof Villager v) {
+            var d = v.getPersistentData();
+            if (!d.getBoolean(Impostos.CHEFE) && !d.getBoolean(LUTA)) return;
+            boolean perto = v.level().getNearestPlayer(v, 5) != null;
+            v.setNoAi(perto && (v.isNoAi() || v.onGround()));
+            return;
+        }
+
+        if (!(event.getEntity() instanceof IronGolem golem)) return;
+        Villager chefe = chefeDe(golem);
+        if (chefe == null || !chefe.getPersistentData().getBoolean(LUTA)) return;
+        Player alvo = golem.level().getPlayerByUUID(chefe.getPersistentData().getUUID(DESAFIANTE));
+        if (alvo == null || !alvo.isAlive() || alvo.isCreative() || alvo.isSpectator() || golem.distanceTo(alvo) > 32) return;
+
+        golem.setTarget(alvo);
+        golem.setPersistentAngerTarget(alvo.getUUID());
+        golem.setRemainingPersistentAngerTime(200);
+
+        double altura = alvo.getY() - golem.getY();
+        double dx = alvo.getX() - golem.getX(), dz = alvo.getZ() - golem.getZ();
+        double plano = Math.sqrt(dx * dx + dz * dz);
+
+        // Alcance de até 4 blocos de altura.
+        if (altura > 1.5 && altura <= 4 && plano < 2.5) {
+            if (golem.tickCount % 20 == 0) golem.doHurtTarget(alvo);
+        } else if ((altura > 4 || plano > 8) && golem.tickCount % 60 == 0 && golem.hasLineOfSight(alvo)) {
+            Snowball pedra = new Snowball(golem.level(), golem);
+            pedra.setItem(new ItemStack(Items.COBBLESTONE));
+            pedra.getPersistentData().putBoolean(PEDRA, true);
+            pedra.shoot(dx, alvo.getEyeY() - pedra.getY() + plano * 0.15, dz, 1.6F, 1.0F);
+            golem.level().addFreshEntity(pedra);
+        }
+    }
+
+    private static void pedrada(ProjectileImpactEvent event) {
+        var pedra = event.getProjectile();
+        if (pedra.level().isClientSide() || !pedra.getPersistentData().getBoolean(PEDRA)) return;
+        if (event.getRayTraceResult() instanceof EntityHitResult hit && hit.getEntity() instanceof Player p) {
+            p.hurt(pedra.damageSources().thrown(pedra, pedra.getOwner()), 8.0F);
+        }
+    }
+
+    private static void morte(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof IronGolem golem)) return;
+        Villager chefe = chefeDe(golem);
+        if (chefe == null) return;
+        var d = chefe.getPersistentData();
+        d.putInt(GUARDAS, Math.max(0, d.getInt(GUARDAS) - 1));
+        if (!d.getBoolean(LUTA)) return;
+
+        Player p = chefe.level().getPlayerByUUID(d.getUUID(DESAFIANTE));
+        if (d.getInt(GUARDAS) > 0) {
+            if (p != null) p.displayClientMessage(Component.literal("Golems restantes: " + d.getInt(GUARDAS)), true);
+            return;
+        }
+        d.putBoolean(LUTA, false);
+        chefe.setInvulnerable(false);
+        Impostos.render(chefe);
+        if (p != null) p.displayClientMessage(Component.literal("Chefe: Eu me rendo. A vila é sua."), false);
+    }
+
+    /** Se o dono apanhar perto da vila, os golems dele partem para cima do agressor. */
+    private static void defender(LivingIncomingDamageEvent event) {
+        if (!(event.getEntity() instanceof Player dono) || dono.level().isClientSide()) return;
+        if (!(event.getSource().getEntity() instanceof LivingEntity agressor) || agressor == dono) return;
+        for (IronGolem golem : dono.level().getEntitiesOfClass(IronGolem.class, dono.getBoundingBox().inflate(32))) {
+            Villager chefe = chefeDe(golem);
+            if (golem == agressor || chefe == null) continue;
+            var d = chefe.getPersistentData();
+            if (d.getBoolean(Impostos.CHEFE) && d.hasUUID(DESAFIANTE) && d.getUUID(DESAFIANTE).equals(dono.getUUID())) {
+                golem.setTarget(agressor);
+            }
+        }
+    }
+}

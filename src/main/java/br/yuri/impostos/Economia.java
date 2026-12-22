@@ -179,6 +179,13 @@ final class Economia {
         fecharRelatorio(cofre);
         cofre.putInt("ultimo_arrecadado", cofre.getInt("atual_arrecadado"));
         cofre.putInt("atual_arrecadado", 0);
+        // Repõe um golem perdido por ciclo, pago pelo cofre.
+        if (cofre.hasUUID(Guerra.DESAFIANTE) && cofre.getInt(Guerra.GUARDAS) < Guerra.QUANTOS
+                && cofre.getInt(Impostos.COFRE) >= Guerra.CUSTO_GOLEM) {
+            somar(cofre, Impostos.COFRE, -Guerra.CUSTO_GOLEM);
+            Guerra.criarGolem(chefe, true);
+            avisar(level, chefe, Component.literal("Um novo golem foi contratado com o dinheiro do cofre."));
+        }
         long famintos = vila.stream().filter(v -> v.isAlive() && v.getPersistentData().getInt(FOME) > 0).count();
         if (famintos > 0) avisar(level, chefe, Component.literal(famintos + " villager(s) com fome na vila."));
     }
