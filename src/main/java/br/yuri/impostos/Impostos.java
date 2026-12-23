@@ -5,19 +5,20 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.trading.MerchantOffer;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.player.TradeWithVillagerEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @Mod("impostos")
@@ -31,7 +32,8 @@ public class Impostos {
     static final String DIA = "impostos_dia";
     static final int RAIO = 64;
 
-    public Impostos() {
+    public Impostos(IEventBus modBus) {
+        if (FMLEnvironment.dist.isClient()) Textura.registrar(modBus);
         NeoForge.EVENT_BUS.addListener(this::interagir);
         NeoForge.EVENT_BUS.addListener(this::negociar);
         NeoForge.EVENT_BUS.addListener(this::passarDia);
@@ -65,6 +67,11 @@ public class Impostos {
         if (!(event.getTarget() instanceof Villager villager) || event.getHand() != InteractionHand.MAIN_HAND) return;
         var player = event.getEntity();
         boolean chefe = villager.getPersistentData().getBoolean(CHEFE);
+        if (!event.getLevel().isClientSide() && villager.getPersistentData().getInt(Economia.VIAGEM) > 0) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            return;
+        }
         // Agachado + bloco de esmeralda desafia o villager a ser o chefe.
         boolean nomear = !chefe && player.isShiftKeyDown() && player.getMainHandItem().is(Items.EMERALD_BLOCK);
         boolean lutando = villager.getPersistentData().getBoolean(Guerra.LUTA);
@@ -142,15 +149,12 @@ public class Impostos {
     private void passarDia(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || level.getGameTime() % 100 != 0) return;
         long hoje = level.getDayTime() / 24000L;
-        List<Villager> chefes = new ArrayList<>();
-        for (Entity e : level.getAllEntities()) {
-            if (e instanceof Villager v && v.getPersistentData().getBoolean(CHEFE)) chefes.add(v);
-        }
+        var chefes = level.getEntities(EntityType.VILLAGER, v -> v.getPersistentData().getBoolean(CHEFE));
         for (Villager chefe : chefes) {
             semEmprego(chefe); // conserta chefes criados na versão anterior
             var data = chefe.getPersistentData();
             List<Villager> vila = moradores(chefe);
-            vila.forEach(v -> { Economia.iniciar(v); Economia.recolherColheita(chefe, v); });
+            Economia.preparar(chefe, vila);
             if (hoje == data.getLong(DIA)) continue;
             data.putLong(DIA, hoje);
             Economia.dia(level, chefe, vila);

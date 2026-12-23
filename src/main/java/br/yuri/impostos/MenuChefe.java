@@ -1,8 +1,10 @@
 package br.yuri.impostos;
 
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
@@ -20,6 +22,8 @@ import net.minecraft.world.item.component.ResolvableProfile;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Menu em forma de baú: os itens são botões. Não precisa de tela própria no cliente. */
 public class MenuChefe extends ChestMenu {
@@ -59,15 +63,16 @@ public class MenuChefe extends ChestMenu {
             List<Component> linhas = new ArrayList<>();
             linhas.add(Component.literal("Carteira: " + esmeraldas(d.getInt(Impostos.CARTEIRA))));
             linhas.add(Component.literal("Estoque:"));
-            for (int k = 0; k < Economia.ITENS.length; k++) {
-                String item = Economia.ITENS[k];
-                int tem = d.getInt(item);
-                int fez = Economia.ultimo(d, "prod", item);
-                if (tem > 0 || fez > 0) {
-                    linhas.add(Component.literal("  " + Economia.NOMES[k] + ": " + tem
-                            + (fez > 0 ? " (produziu " + fez + ")" : "")));
-                }
+            var estoque = Economia.estoque(v);
+            for (String item : estoque.getAllKeys()) {
+                linhas.add(Component.literal("  ").append(Economia.nomeDoItem(item)).append(": " + estoque.getInt(item)));
             }
+            var feito = Economia.relatorio(v, "prod");
+            for (String item : feito.getAllKeys()) {
+                linhas.add(Component.literal("Produziu " + feito.getInt(item) + "x ").append(Economia.nomeDoItem(item)));
+            }
+            int viagem = d.getInt(Economia.VIAGEM);
+            if (viagem > 0) linhas.add(Component.literal("VIAJANDO (volta em " + viagem + " ciclo(s))"));
             String faltou = d.getString(Economia.FALTOU);
             if (!faltou.isEmpty()) linhas.add(Component.literal("Faltou: " + faltou));
             int fome = d.getInt(Economia.FOME);
@@ -83,25 +88,32 @@ public class MenuChefe extends ChestMenu {
     }
 
     private void desenharMercado() {
-        var cofre = chefe.getPersistentData();
         var vila = Impostos.moradores(chefe);
-        Item[] icones = {Items.BREAD, Items.IRON_INGOT, Items.WHITE_WOOL, Items.LEATHER, Items.IRON_SWORD};
-        for (int k = 0; k < Economia.ITENS.length; k++) {
-            String item = Economia.ITENS[k];
-            int estoque = vila.stream().mapToInt(v -> v.getPersistentData().getInt(item)).sum();
-            int falta = Economia.ultimo(cofre, "falta", item);
-            ItemStack stack = new ItemStack(icones[k]);
-            stack.set(DataComponents.CUSTOM_NAME,
-                    Component.literal(Economia.NOMES[k] + (falta > 0 ? " - EM FALTA" : "")));
+        var prod = Economia.relatorio(chefe, "prod");
+        var venda = Economia.relatorio(chefe, "venda");
+        var export = Economia.relatorio(chefe, "export");
+        var falta = Economia.relatorio(chefe, "falta");
+        Set<String> itens = new TreeSet<>();
+        vila.forEach(v -> itens.addAll(Economia.estoque(v).getAllKeys()));
+        for (var r : List.of(prod, venda, export, falta)) itens.addAll(r.getAllKeys());
+
+        int slot = 0;
+        for (String item : itens) {
+            if (slot == 4) slot++;
+            if (slot >= 26) break;
+            int estoque = vila.stream().mapToInt(v -> Economia.tem(v, item)).sum();
+            ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)));
+            var nome = Economia.nomeDoItem(item).copy();
+            stack.set(DataComponents.CUSTOM_NAME, falta.getInt(item) > 0 ? nome.append(" - EM FALTA") : nome);
             stack.set(DataComponents.LORE, new ItemLore(List.of(
                     Component.literal("Estoque na vila: " + estoque),
-                    Component.literal("Produzido: " + Economia.ultimo(cofre, "prod", item)),
-                    Component.literal("Vendido na vila: " + Economia.ultimo(cofre, "venda", item)),
-                    Component.literal("Vendido para fora: " + Economia.ultimo(cofre, "export", item)),
-                    Component.literal("Déficit: " + falta))));
-            getContainer().setItem(11 + k, stack);
+                    Component.literal("Produzido: " + prod.getInt(item)),
+                    Component.literal("Vendido na vila: " + venda.getInt(item)),
+                    Component.literal("Vendido para fora: " + export.getInt(item)),
+                    Component.literal("Déficit: " + falta.getInt(item)))));
+            getContainer().setItem(slot++, stack);
         }
-        botao(4, Items.GOLD_INGOT, "Impostos no último dia: " + esmeraldas(cofre.getInt("ultimo_arrecadado")));
+        botao(4, Items.GOLD_INGOT, "Impostos no último dia: " + esmeraldas(chefe.getPersistentData().getInt("ultimo_arrecadado")));
         botao(26, Items.BARRIER, "Voltar");
     }
 
@@ -185,10 +197,6 @@ public class MenuChefe extends ChestMenu {
                 case 25 -> verColideres = Dono.ehDono(chefe, player.getUUID());
                 case 8 -> {
                     var vila = Impostos.moradores(chefe);
-                    vila.forEach(v -> {
-                        Economia.iniciar(v);
-                        Economia.recolherColheita(chefe, v);
-                    });
                     Economia.dia((ServerLevel) chefe.level(), chefe, vila);
                 }
                 case 1 -> data.putInt(Impostos.TAXA_CABECA, Math.min(10, cabeca + 1));
